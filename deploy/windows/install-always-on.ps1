@@ -21,6 +21,19 @@ if (-not (Test-Path -LiteralPath $entry)) {
     throw "Missing supervisor script: $entry"
 }
 
+$envFile = Join-Path $repo "app\src\common\env\.env"
+if (-not (Test-Path -LiteralPath $envFile)) {
+    throw "Missing $envFile. Copy app\src\common\env\.env.example to .env and configure QWEN_API_KEY (or DEMO_MODE=true) before registering the task."
+}
+$envLines = Get-Content -LiteralPath $envFile
+$demoMode = $envLines | Where-Object { $_ -match '^\s*DEMO_MODE\s*=\s*true\s*$' }
+$qwenKey = $envLines | Where-Object {
+    $_ -match '^\s*QWEN_API_KEY\s*=\s*\S+' -and $_ -notmatch 'your-api-key-here'
+}
+if (-not $demoMode -and -not $qwenKey) {
+    throw "No usable QWEN_API_KEY in $envFile. Set a real key, or set DEMO_MODE=true for an offline demo deployment."
+}
+
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$entry`"" `
     -WorkingDirectory $repo

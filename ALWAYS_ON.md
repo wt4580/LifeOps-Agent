@@ -51,6 +51,7 @@ Copy-Item app\src\common\env\.env.example app\src\common\env\.env
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\install-always-on.ps1 -StartNow
 ```
 
+- 注册前脚本会检查 `.env`；缺少文件、缺少可用 `QWEN_API_KEY` 且未设置 `DEMO_MODE=true` 时会直接报错，避免注册一个无法启动的任务。
 - 需要 PowerShell 计划任务模块；如提示权限不足，请用管理员 PowerShell 运行注册命令。
 - 该任务在**用户登录后**启动，不是开机未登录时的 Windows 服务。
 - 本机浏览器首次注册需要通过 `http://127.0.0.1:5000` 访问；若通过远程地址访问，请先在项目目录执行：
