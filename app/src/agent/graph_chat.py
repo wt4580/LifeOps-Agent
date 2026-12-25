@@ -1,4 +1,4 @@
-﻿"""基于 LangGraph 的聊天状态机编排。
+"""基于 LangGraph 的聊天状态机编排。
 
 Chat -> (LLM decide) -> Tool -> Update state -> (maybe HITL) -> Final answer -> (proactive advice)
 """
@@ -295,6 +295,8 @@ _BUSINESS_DB_TABLES = {
     "conversation_summaries": "历史对话摘要：summary_text（了解用户过往话题）",
     "memory_candidates": "记忆条目：kind/title/occurred_at/notes（偏好/模式/事件）",
     "chat_messages": "历史聊天记录：role/content/created_at",
+    "reminders": "主动提醒：title/due_at/repeat_rule/status/note",
+    "proactive_notifications": "应用内主动通知：kind/title/body/read_at",
 }
 
 
@@ -428,6 +430,9 @@ def _node_decompose(state: ChatState, *, _repair_reason: str | None = None) -> C
         "可用工具、参数 schema、副作用与确认要求见输入 tools；只选择其中列出的动作，禁止构造确认或其他内部动作。\n"
         "参数不能包含用户身份或权限；身份由服务端提供。不要猜金额、账户名或未提供的事实，缺少关键信息时先查库再澄清。\n"
         "待办日期为 YYYY-MM-DD，时间为 HH:MM；周期为 once/daily/weekly。每天/每周的持续范围需计算结束日期并设置 repeat_until。\n"
+        "主动提醒与待办不同：用户明确说“到点提醒我/叫我”时用 create_reminder，"
+        "必须给出具体时间和简短标题；只是安排某件事待办时用 propose_todo。"
+        "缺少提醒时间时先 clarify，不要猜。\n"
         "创建草案不等于创建待办；必须等用户确认。已有草案的修改由服务端确认上下文处理，不要构造内部修改动作。\n\n"
         "同一消息的多条待办应放在同一份草案中统一展示并确认，不要逐条索取确认。"
         "可使用 propose_todo，text 保留用户完整请求，不填只覆盖其中一项的 title。\n"
@@ -1323,6 +1328,104 @@ def _run_tool_impl(state: ChatState) -> ChatState:
                 )
             _append_trace(state, _trace_step(step_type="tool", name="query_calendar", input=query_input, output={"events_count": len(events)}))
         except CalendarServiceError as exc:
+            raise ToolExecutionFailure(action, exc) from exc
+        return state
+
+    if action == "create_reminder":
+        _push_progress(state, "正在设置提醒...")
+        try:
+            from ..service.reminder_service import reminder_service
+
+            item = _build_proposal_item(args, state.get("user_message", ""))
+            raw_due = str(item.get("due_at") or "").strip()
+            due_at = _parse_due_value(raw_due)
+            if due_at is None or not re.search(r"[T:]", raw_due):
+                raise ToolResultRejected(
+                    "reminder_time_required",
+                    "请告诉我具体的提醒时间（例如 08:30）。",
+                )
+            title_text = (args.get("title") or item.get("title") or state.get("user_message") or "").strip()
+            if not title_text:
+                raise ToolResultRejected("reminder_title_required", "请告诉我提醒的具体内容。")
+            repeat = _coerce_repeat(args.get("repeat") or item.get("repeat")) or "once"
+            repeat_until = _parse_due_value(args.get("repeat_until") or item.get("repeat_until"))
+            result = reminder_service.create_reminder(
+                session_id=state["session_id"],
+                title=title_text,
+                due_at=due_at,
+                repeat_rule=repeat,
+                repeat_until=repeat_until,
+                note=args.get("note"),
+                advance_minutes=args.get("advance_minutes") or 0,
+                source="chat",
+            )
+            when = (result.get("next_occurrence_at") or result.get("due_at") or "").replace("T", " ")[:16]
+            repeat_text = "" if result.get("repeat_rule") == "once" else f"，{result.get('repeat_label')}"
+            advance_text = (
+                f"，提前 {result['advance_minutes']} 分钟提醒"
+                if result.get("advance_minutes") else ""
+            )
+            state["used_tool"] = "create_reminder"
+            state["answer"] = (
+                f"已设置提醒 #{result.get('id')}：{result['title']}"
+                f"（{when}{repeat_text}{advance_text}）。到点后会在应用内通知你。"
+            )
+            _push_delta(state, state["answer"])
+            _append_trace(state, _trace_step(
+                step_type="tool", name="create_reminder",
+                input={"title": title_text, "due_at": raw_due, "repeat": repeat},
+                output={"reminder_id": result.get("id"), "next_occurrence_at": result.get("next_occurrence_at")},
+            ))
+        except ToolResultRejected:
+            raise
+        except ValueError as exc:
+            raise ToolResultRejected("reminder_invalid", str(exc)) from exc
+        except Exception as exc:
+            raise ToolExecutionFailure(action, exc) from exc
+        return state
+
+    if action == "query_reminders":
+        _push_progress(state, "正在查询主动提醒...")
+        try:
+            from ..service.reminder_service import reminder_service
+            limit = int(args.get("limit", 10) or 10)
+            reminders = reminder_service.list_reminders(state["session_id"], limit=limit)
+            state["used_tool"] = "query_reminders"
+            if not reminders:
+                state["answer"] = "你还没有设置主动提醒。可以说“每天 8 点提醒我吃药”来创建一条。"
+            else:
+                lines = [f"你有 {len(reminders)} 条主动提醒："]
+                for item in reminders:
+                    when = (item.get("next_occurrence_at") or item.get("due_at") or "时间未定").replace("T", " ")[:16]
+                    repeat = "" if item.get("repeat_rule") == "once" else f"（{item.get('repeat_label')}）"
+                    lines.append(f"  #{item.get('id')} {item.get('title', '')} — {when}{repeat}")
+                state["answer"] = "\n".join(lines)
+            _push_delta(state, state["answer"])
+            _append_trace(state, _trace_step(
+                step_type="tool", name="query_reminders",
+                input={"limit": limit}, output={"count": len(reminders)},
+            ))
+        except Exception as exc:
+            raise ToolExecutionFailure(action, exc) from exc
+        return state
+
+    if action == "cancel_reminder":
+        _push_progress(state, "正在取消提醒...")
+        try:
+            from ..service.reminder_service import reminder_service
+            result = reminder_service.cancel_reminder(args.get("reminder_id"), state["session_id"])
+            if result is None:
+                raise ToolResultRejected("reminder_not_found", "没有找到这条提醒，可能已取消或已结束。")
+            state["used_tool"] = "cancel_reminder"
+            state["answer"] = f"已取消提醒：{result.get('title', '')}。"
+            _push_delta(state, state["answer"])
+            _append_trace(state, _trace_step(
+                step_type="tool", name="cancel_reminder",
+                input={"reminder_id": args.get("reminder_id")}, output={"cancelled": True},
+            ))
+        except ToolResultRejected:
+            raise
+        except Exception as exc:
             raise ToolExecutionFailure(action, exc) from exc
         return state
 

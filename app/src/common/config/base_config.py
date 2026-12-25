@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     background_learning_enabled: bool = True
     post_graph_max_pending: int = Field(default=32, ge=1)
     scheduler_enabled: bool = True
+    # 常驻调度：留空时使用操作系统本地时区；容器部署建议显式设置。
+    scheduler_timezone: str = Field(default="", alias="SCHEDULER_TIMEZONE")
+    # 主动提醒扫描间隔与停机补发窗口。
+    reminder_poll_seconds: int = Field(default=60, ge=10, le=3600, alias="REMINDER_POLL_SECONDS")
+    reminder_catch_up_minutes: int = Field(default=360, ge=0, le=10080, alias="REMINDER_CATCH_UP_MINUTES")
+    reminder_max_pushes_per_tick: int = Field(default=5, ge=1, le=50, alias="REMINDER_MAX_PUSHES_PER_TICK")
+    # 定时任务因休眠/重启错过触发后，允许 APScheduler 在多长时间内补跑一次。
+    scheduler_misfire_grace_seconds: int = Field(
+        default=3600, ge=0, le=86400, alias="SCHEDULER_MISFIRE_GRACE_SECONDS"
+    )
 
     @model_validator(mode="after")
     def require_live_credentials(self):

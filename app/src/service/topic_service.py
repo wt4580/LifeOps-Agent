@@ -32,11 +32,13 @@ logger = logging.getLogger(__name__)
 EPISODE_FOCUS_LIMIT = 30
 
 # 判定"产生了有状态动作"（task）的路由信号。纯查询/闲聊/随手记账不属于任务段。
+# 主动提醒是持久化状态，因此与待办、目标一样进入任务段。
 TASK_ACTIONS: set[str] = {
     "propose_todo",
     "revise_proposal",
     "ask_user_confirm_proposal",
     "decompose_goal",
+    "create_reminder",
     "create_account",
     "ask_user_confirm_balance",
 }

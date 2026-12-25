@@ -8,7 +8,7 @@
   <meta http-equiv="Expires" content="0" />
   <meta name="theme-color" content="#FAF5EC" />
   <title>LifeOps</title>
-  <link rel="stylesheet" href="/static/style.css?v=7" />
+  <link rel="stylesheet" href="/static/style.css?v=8" />
 </head>
 <body>
   {% if demo_mode %}<div role="status" style="flex-shrink:0;padding:10px;text-align:center;background:#fff0bd;color:#513d00">演示模式：使用规则模拟模型和虚构资料，无 API 费用；演示结果不代表真实模型质量。</div>{% endif %}
@@ -44,6 +44,13 @@
           </div>
         </div>
         <div class="header-actions">
+          <button id="notification-bell" class="btn-icon notification-bell" title="主动通知" aria-label="打开主动通知" aria-controls="notification-panel" aria-expanded="false">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span id="notification-badge" class="notification-badge hidden">0</span>
+          </button>
           <button id="logout-btn" class="btn-icon" title="退出登录" aria-label="退出登录">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -69,6 +76,18 @@
         </div>
       </header>
 
+      <div id="notification-panel" class="notification-panel hidden" role="dialog" aria-label="主动通知">
+        <div class="notification-panel-header">
+          <h3>主动通知</h3>
+          <div class="notification-panel-actions">
+            <button id="notifications-enable" class="btn-link" type="button">开启桌面通知</button>
+            <button id="notifications-read-all" class="btn-link" type="button">全部已读</button>
+            <button id="close-notifications" class="btn-close" type="button" aria-label="关闭通知">×</button>
+          </div>
+        </div>
+        <div id="notifications-list" class="notification-list" role="status" aria-live="polite"></div>
+      </div>
+
       <div id="chat-log" class="chat-messages">
         <!-- 空状态欢迎提示 -->
         <div class="chat-empty" id="chat-empty">
@@ -83,6 +102,7 @@
             <span class="chat-hint-chip" data-hint="明天下午三点和李总开会">明天下午三点和李总开会</span>
             <span class="chat-hint-chip" data-hint="帮我查一下本周的待办">帮我查一下本周的待办</span>
             <span class="chat-hint-chip" data-hint="最近有什么需要注意的？">最近有什么需要注意的？</span>
+            <span class="chat-hint-chip" data-hint="每天早上8点提醒我吃药">每天早上8点提醒我吃药</span>
           </div>
         </div>
       </div>
@@ -140,6 +160,29 @@
         <div id="todos-output" class="todos-list"></div>
       </section>
 
+      <!-- 主动提醒区域（服务端常驻调度） -->
+      <section class="reminders-section">
+        <div class="section-title">
+          <h2>主动提醒</h2>
+          <span id="reminders-count" class="reminder-count">0</span>
+        </div>
+        <p class="section-hint">到点写入应用内通知（需 SCHEDULER_ENABLED=true）；配置 Server酱/Pushover 后可发到手机。</p>
+        <form id="reminder-form" class="reminder-form">
+          <input id="reminder-title" class="reminder-input" type="text" maxlength="120" placeholder="提醒我做什么，例如：吃药" aria-label="提醒内容" />
+          <div class="reminder-form-row">
+            <input id="reminder-due" class="reminder-input" type="datetime-local" aria-label="提醒时间" />
+            <select id="reminder-repeat" class="reminder-input" aria-label="重复方式">
+              <option value="once">一次</option>
+              <option value="daily">每天</option>
+              <option value="weekly">每周</option>
+            </select>
+          </div>
+          <button id="reminder-submit" type="submit" class="btn-secondary full-width">添加提醒</button>
+        </form>
+        <p id="reminder-error" class="reminder-error" role="alert"></p>
+        <div id="reminders-output" class="reminders-list" role="status" aria-live="polite"></div>
+      </section>
+
       <!-- RAG 区域（默认隐藏，点击按钮显示） -->
       <section id="rag-section" class="rag-section hidden">
         <div class="section-title">
@@ -188,7 +231,7 @@
 
   </div>
 
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
   <script>
     // 移动端侧边面板切换逻辑
     (function() {

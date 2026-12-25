@@ -640,3 +640,96 @@ test('guide citation is visibly reference material rather than verified personal
   assert.match(summary.title, /文件名推断/);
   assert.match(summary.title, /不代表用户行为已经核实/);
 });
+
+
+test('reminder form creates, lists, and cancels a reminder', async () => {
+  const b = browser(() => {});
+  let reminders = [];
+  let posted = null;
+  const original = b.context.fetch;
+  b.context.fetch = async (url, options = {}) => {
+    if (url === '/api/reminders' && options.method === 'POST') {
+      const payload = JSON.parse(options.body);
+      posted = payload;
+      const reminder = {
+        id: 7, title: payload.title, due_at: payload.due_at,
+        next_occurrence_at: payload.due_at, repeat_rule: payload.repeat_rule,
+        repeat_label: payload.repeat_rule === 'daily' ? '每天' : '单次',
+        advance_minutes: 0, status: 'active',
+      };
+      reminders = [reminder];
+      return { ok: true, json: async () => ({ success: true, result: { reminder } }) };
+    }
+    if (url.startsWith('/api/reminders/7?')) {
+      reminders = [];
+      return { ok: true, json: async () => ({ success: true, result: { reminder: { id: 7 } } }) };
+    }
+    if (url.startsWith('/api/reminders?')) {
+      return { ok: true, json: async () => ({ success: true, result: { reminders, count: reminders.length } }) };
+    }
+    return original(url, options);
+  };
+
+  b.element('reminder-title').value = '吃药';
+  b.element('reminder-due').value = '2026-12-25T20:00';
+  b.element('reminder-repeat').value = 'daily';
+  await b.element('reminder-form').listeners.submit({ preventDefault() {} });
+
+  assert.equal(posted.session_id, 'alice');
+  assert.equal(posted.title, '吃药');
+  assert.equal(posted.repeat_rule, 'daily');
+  assert.equal(b.element('reminders-count').textContent, '1');
+  const row = b.element('reminders-output').querySelector('.reminder-row');
+  assert.equal(row.querySelector('.reminder-title').textContent, '吃药');
+  assert.match(row.querySelector('.reminder-meta').textContent, /每天/);
+  await row.querySelector('.reminder-cancel').click();
+  assert.equal(b.element('reminders-count').textContent, '0');
+  assert.equal(b.element('reminders-output').querySelector('.reminder-cancel'), null);
+});
+
+
+test('notification badge and panel mark items read', async () => {
+  const b = browser(() => {});
+  let notifications = [{
+    id: 11, title: '吃药提醒', body: '该吃药了',
+    created_at: '2026-12-25T11:12:40', read_at: null, is_read: false,
+  }];
+  const readRequests = [];
+  const original = b.context.fetch;
+  b.context.fetch = async (url, options = {}) => {
+    if (url === '/api/notifications/read') {
+      const payload = JSON.parse(options.body);
+      readRequests.push(payload);
+      notifications = notifications.map(item => ({
+        ...item, is_read: true, read_at: '2026-12-25T12:00:00',
+      }));
+      return { ok: true, json: async () => ({ success: true, result: { marked: 1, unread_count: 0 } }) };
+    }
+    if (url.startsWith('/api/notifications?')) {
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          result: {
+            notifications,
+            unread_count: notifications.filter(item => !item.is_read).length,
+          },
+        }),
+      };
+    }
+    return original(url, options);
+  };
+
+  await b.context.refreshNotifications({ initial: true });
+  assert.equal(b.element('notification-badge').textContent, '1');
+  assert.equal(b.element('notification-badge').classList.contains('hidden'), false);
+  b.element('notification-panel').classList.add('hidden');
+  b.context.openNotificationsPanel();
+  await b.context.refreshNotifications();
+  assert.equal(b.element('notification-panel').classList.contains('hidden'), false);
+  const entry = b.element('notifications-list').querySelector('.notification-item');
+  assert.equal(entry.children[0].textContent, '吃药提醒');
+  await b.context.markNotificationsRead();
+  assert.deepEqual(readRequests, [{ session_id: 'alice' }]);
+  assert.equal(b.element('notification-badge').classList.contains('hidden'), true);
+});

@@ -201,8 +201,26 @@ def _baseline(conn):
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
 
 
+def _proactive_reminder_tables(conn) -> None:
+    """Add reminder and notification tables without rewriting existing rows."""
+    from ...domain.entity.chat_entity import ProactiveNotification, Reminder
+
+    Base.metadata.create_all(
+        bind=conn,
+        tables=[Reminder.__table__, ProactiveNotification.__table__],
+        checkfirst=True,
+    )
+
+
 def init_db() -> None:
     _ensure_sqlite_dir()
     from ...domain.entity import chat_entity  # noqa: F401
     from .schema_migrations import migrate
-    migrate(engine, Base.metadata, [("legacy_business_baseline_v1", _baseline)])
+    migrate(
+        engine,
+        Base.metadata,
+        [
+            ("legacy_business_baseline_v1", _baseline),
+            ("proactive_reminders_v1", _proactive_reminder_tables),
+        ],
+    )

@@ -10,6 +10,22 @@ const todosUpcoming = document.getElementById("todos-upcoming");
 const todosAll = document.getElementById("todos-all");
 const todosOutput = document.getElementById("todos-output");
 
+const remindersOutput = document.getElementById("reminders-output");
+const reminderForm = document.getElementById("reminder-form");
+const reminderTitle = document.getElementById("reminder-title");
+const reminderDue = document.getElementById("reminder-due");
+const reminderRepeat = document.getElementById("reminder-repeat");
+const remindersCount = document.getElementById("reminders-count");
+const reminderError = document.getElementById("reminder-error");
+
+const notificationBell = document.getElementById("notification-bell");
+const notificationPanel = document.getElementById("notification-panel");
+const notificationsList = document.getElementById("notifications-list");
+const notificationBadge = document.getElementById("notification-badge");
+const notificationsReadAll = document.getElementById("notifications-read-all");
+const notificationsEnable = document.getElementById("notifications-enable");
+const closeNotifications = document.getElementById("close-notifications");
+
 // 待办草案相关元素
 const proposalCard = document.getElementById("proposal-card");
 const proposalContent = document.getElementById("proposal-content");
@@ -46,6 +62,11 @@ function rememberIdentityHint(value) {
 let sessionId = readIdentityHint();
 let identityRevision = 0;
 let todoLoadSequence = 0;
+let remindersLoadSequence = 0;
+let notificationsLoadSequence = 0;
+let notificationPollTimer = null;
+const knownNotificationIds = new Set();
+let notificationsBootstrapped = false;
 const pendingChatRequests = new Map();
 
 function pendingStorageKey(owner) {
@@ -631,7 +652,11 @@ async function handleLogin() {
     loginSection.style.display = "none";
     appSection.style.display = "";
     requestAnim("idle");
+    resetProactiveState();
     loadTodos("/api/todos/upcoming?days=7");
+    loadReminders();
+    refreshNotifications({ initial: true });
+    startNotificationPolling();
     restorePendingRequests(sessionId);
   } catch (err) {
     document.getElementById("login-error").textContent = err.message;
@@ -657,13 +682,20 @@ if (sessionId) {
       rememberIdentityHint("");
       identityRevision++;
       sessionId = "";
+      stopNotificationPolling();
+      resetProactiveState();
       appSection.style.display = "none";
       loginSection.style.display = "";
     } else {
+      resetProactiveState();
+      loadReminders();
+      refreshNotifications({ initial: true });
+      startNotificationPolling();
       restorePendingRequests(sessionId);
     }
   }).catch(() => {
     if (sessionId !== verifyingSession || identityRevision !== verifyingRevision) return;
+    stopNotificationPolling();
     appSection.style.display = "none";
     loginSection.style.display = "";
     document.getElementById("login-error").textContent = "暂时无法验证登录状态，请检查网络后重新登录。";
@@ -707,6 +739,12 @@ if (logoutBtn) {
     if (indexOutput) indexOutput.textContent = "";
     if (askAnswer) askAnswer.textContent = "";
     if (todosOutput) todosOutput.innerHTML = "";
+    if (remindersOutput) remindersOutput.innerHTML = "";
+    if (reminderError) reminderError.textContent = "";
+    if (notificationsList) notificationsList.innerHTML = "";
+    closeNotificationsPanel();
+    stopNotificationPolling();
+    resetProactiveState();
     renderCitations([]);
     rememberIdentityHint("");
     identityRevision++;
@@ -1342,6 +1380,389 @@ async function loadTodos(url) {
     if (current() && todosOutput) todosOutput.textContent = "待办加载失败，请检查登录状态或网络后重试。";
   }
 }
+
+// ========================================
+// 主动提醒与通知中心
+// ========================================
+function formatReminderWhen(value) {
+  if (!value) return "时间未定";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).replace("T", " ").slice(0, 16);
+  const pad = (part) => String(part).padStart(2, "0");
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatNotificationTime(value) {
+  if (!value) return "";
+  const hasZone = /Z$|[+-]\d{2}:\d{2}$/.test(value);
+  const date = new Date(hasZone ? value : `${value}Z`);
+  if (Number.isNaN(date.getTime())) return String(value).replace("T", " ").slice(0, 16);
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+}
+
+function setReminderError(message) {
+  if (reminderError) reminderError.textContent = message || "";
+}
+
+function setDefaultReminderDue() {
+  if (!reminderDue || reminderDue.value) return;
+  const date = new Date(Date.now() + 3600000);
+  date.setMinutes(0, 0, 0);
+  const pad = (part) => String(part).padStart(2, "0");
+  reminderDue.value = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function resetProactiveState() {
+  knownNotificationIds.clear();
+  notificationsBootstrapped = false;
+  if (notificationBadge) {
+    notificationBadge.textContent = "0";
+    notificationBadge.classList.add("hidden");
+  }
+  if (remindersCount) remindersCount.textContent = "0";
+}
+
+function renderReminders(reminders) {
+  if (!remindersOutput) return;
+  remindersOutput.innerHTML = "";
+  if (!reminders.length) {
+    const empty = document.createElement("div");
+    empty.className = "reminder-empty";
+    empty.textContent = "还没有主动提醒";
+    remindersOutput.appendChild(empty);
+    return;
+  }
+  reminders.forEach((reminder) => {
+    const row = document.createElement("div");
+    row.className = "reminder-row";
+    const content = document.createElement("div");
+    content.className = "reminder-content";
+    const title = document.createElement("div");
+    title.className = "reminder-title";
+    title.textContent = reminder.title || "提醒";
+    const meta = document.createElement("div");
+    meta.className = "reminder-meta";
+    const parts = [formatReminderWhen(reminder.next_occurrence_at || reminder.due_at)];
+    if (reminder.repeat_rule && reminder.repeat_rule !== "once") {
+      parts.push(reminder.repeat_label || reminder.repeat_rule);
+    }
+    if (reminder.advance_minutes) parts.push(`提前${reminder.advance_minutes}分钟`);
+    meta.textContent = parts.join(" · ");
+    content.appendChild(title);
+    content.appendChild(meta);
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "reminder-cancel";
+    cancel.textContent = "取消";
+    cancel.setAttribute("aria-label", `取消提醒：${reminder.title || ""}`);
+    cancel.addEventListener("click", () => cancelReminder(reminder.id, cancel));
+    row.appendChild(content);
+    row.appendChild(cancel);
+    remindersOutput.appendChild(row);
+  });
+}
+
+async function loadReminders() {
+  if (!sessionId || !remindersOutput) return;
+  const owner = sessionId;
+  const revision = identityRevision;
+  const sequence = ++remindersLoadSequence;
+  const current = () => owner === sessionId && revision === identityRevision && sequence === remindersLoadSequence;
+  try {
+    const res = await fetch(`/api/reminders?session_id=${encodeURIComponent(owner)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!current()) return;
+    if (!res.ok || data.success === false) throw new Error("提醒加载失败");
+    const result = data.result || {};
+    const reminders = Array.isArray(result.reminders) ? result.reminders : [];
+    if (remindersCount) remindersCount.textContent = String(result.count ?? reminders.length);
+    renderReminders(reminders);
+    setReminderError("");
+  } catch (error) {
+    if (!current()) return;
+    if (remindersCount) remindersCount.textContent = "0";
+    renderReminders([]);
+    setReminderError("提醒加载失败，请检查登录状态或网络后重试。");
+  }
+}
+
+async function cancelReminder(reminderId, button) {
+  if (!sessionId) return;
+  const owner = sessionId;
+  const revision = identityRevision;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`/api/reminders/${reminderId}?session_id=${encodeURIComponent(owner)}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) throw new Error("取消提醒失败");
+    if (owner !== sessionId || revision !== identityRevision) return;
+    setReminderError("");
+    await loadReminders();
+  } catch (error) {
+    if (owner === sessionId && revision === identityRevision) {
+      setReminderError("取消提醒失败，请稍后重试。");
+      if (button) button.disabled = false;
+    }
+  }
+}
+
+if (reminderForm) {
+  reminderForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!sessionId) return;
+    const title = reminderTitle ? reminderTitle.value.trim() : "";
+    const dueText = reminderDue ? reminderDue.value : "";
+    if (!title) {
+      setReminderError("请填写提醒内容。");
+      if (reminderTitle) reminderTitle.focus();
+      return;
+    }
+    if (!dueText) {
+      setReminderError("请选择提醒时间。");
+      if (reminderDue) reminderDue.focus();
+      return;
+    }
+    const owner = sessionId;
+    const revision = identityRevision;
+    const submit = reminderForm.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      const res = await fetch("/api/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: owner,
+          title,
+          due_at: dueText.length === 16 ? `${dueText}:00` : dueText,
+          repeat_rule: reminderRepeat ? reminderRepeat.value : "once",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(typeof data.detail === "string" ? data.detail : "创建提醒失败");
+      }
+      if (owner !== sessionId || revision !== identityRevision) return;
+      if (reminderTitle) reminderTitle.value = "";
+      if (reminderDue) reminderDue.value = "";
+      if (reminderRepeat) reminderRepeat.value = "once";
+      setReminderError("");
+      setDefaultReminderDue();
+      await loadReminders();
+    } catch (error) {
+      if (owner === sessionId && revision === identityRevision) {
+        setReminderError(error.message || "创建提醒失败，请稍后重试。");
+      }
+    } finally {
+      if (submit) submit.disabled = false;
+    }
+  });
+}
+
+function updateNotificationBadge(count) {
+  if (!notificationBadge) return;
+  const unread = Math.max(0, Number(count) || 0);
+  if (!unread) {
+    notificationBadge.textContent = "0";
+    notificationBadge.classList.add("hidden");
+    return;
+  }
+  notificationBadge.textContent = unread > 99 ? "99+" : String(unread);
+  notificationBadge.classList.remove("hidden");
+}
+
+function renderNotifications(notifications) {
+  if (!notificationsList) return;
+  notificationsList.innerHTML = "";
+  if (!notifications.length) {
+    const empty = document.createElement("div");
+    empty.className = "notification-empty";
+    empty.textContent = "暂无主动通知。设置提醒后，到点会出现在这里。";
+    notificationsList.appendChild(empty);
+    return;
+  }
+  notifications.forEach((item) => {
+    const entry = document.createElement("div");
+    entry.setAttribute("role", "button");
+    entry.tabIndex = 0;
+    entry.className = `notification-item${item.is_read ? "" : " unread"}`;
+    const title = document.createElement("h4");
+    title.textContent = item.title || "LifeOps 提醒";
+    const body = document.createElement("p");
+    body.textContent = item.body || "";
+    const time = document.createElement("time");
+    time.textContent = formatNotificationTime(item.created_at);
+    entry.appendChild(title);
+    entry.appendChild(body);
+    entry.appendChild(time);
+    const markRead = () => markNotificationsRead([item.id]);
+    entry.addEventListener("click", markRead);
+    entry.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        markRead();
+      }
+    });
+    notificationsList.appendChild(entry);
+  });
+}
+
+function updateNotificationPermissionControl() {
+  if (!notificationsEnable) return;
+  if (!("Notification" in window)) {
+    notificationsEnable.style.display = "none";
+    return;
+  }
+  if (Notification.permission === "granted") {
+    notificationsEnable.textContent = "桌面通知已开启";
+    notificationsEnable.disabled = true;
+  } else if (Notification.permission === "denied") {
+    notificationsEnable.textContent = "桌面通知被浏览器阻止";
+    notificationsEnable.disabled = true;
+  } else {
+    notificationsEnable.textContent = "开启桌面通知";
+    notificationsEnable.disabled = false;
+  }
+}
+
+async function enableBrowserNotifications() {
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "granted") {
+    updateNotificationPermissionControl();
+    return;
+  }
+  if (Notification.permission === "denied") {
+    updateNotificationPermissionControl();
+    return;
+  }
+  try {
+    await Notification.requestPermission();
+  } catch (_) { /* Browser may reject the request without a gesture. */ }
+  updateNotificationPermissionControl();
+}
+
+async function refreshNotifications({ initial = false } = {}) {
+  if (!sessionId) return;
+  const owner = sessionId;
+  const revision = identityRevision;
+  const sequence = ++notificationsLoadSequence;
+  const current = () => owner === sessionId && revision === identityRevision && sequence === notificationsLoadSequence;
+  try {
+    const res = await fetch(`/api/notifications?session_id=${encodeURIComponent(owner)}&limit=20`);
+    const data = await res.json().catch(() => ({}));
+    if (!current()) return;
+    if (!res.ok || data.success === false) throw new Error("通知加载失败");
+    const result = data.result || {};
+    const items = Array.isArray(result.notifications) ? result.notifications : [];
+    updateNotificationBadge(result.unread_count);
+    if (notificationPanel && !notificationPanel.classList.contains("hidden")) renderNotifications(items);
+
+    const firstLoad = initial || !notificationsBootstrapped;
+    const freshUnread = [];
+    for (const item of items) {
+      if (firstLoad) {
+        knownNotificationIds.add(item.id);
+      } else if (!knownNotificationIds.has(item.id)) {
+        knownNotificationIds.add(item.id);
+        if (!item.is_read) freshUnread.push(item);
+      }
+    }
+    notificationsBootstrapped = true;
+    if (freshUnread.length) loadReminders();
+
+    if (freshUnread.length && "Notification" in window && Notification.permission === "granted") {
+      for (const item of freshUnread) {
+        try {
+          const alert = new Notification(item.title || "LifeOps 提醒", {
+            body: item.body || "",
+            tag: `lifeops-${item.id}`,
+          });
+          alert.onclick = () => {
+            window.focus();
+            markNotificationsRead([item.id]);
+          };
+        } catch (_) { /* Notification construction can fail in restricted contexts. */ }
+      }
+    }
+  } catch (error) {
+    // Keep the last known badge during a transient poll failure.
+  }
+}
+
+async function markNotificationsRead(ids = null) {
+  if (!sessionId) return;
+  const owner = sessionId;
+  const revision = identityRevision;
+  const body = { session_id: owner };
+  if (Array.isArray(ids)) body.ids = ids;
+  try {
+    const res = await fetch("/api/notifications/read", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error("更新通知状态失败");
+    if (owner !== sessionId || revision !== identityRevision) return;
+    await refreshNotifications();
+  } catch (error) {
+    // A failed read-mark leaves the unread state intact; the next poll retries.
+  }
+}
+
+function openNotificationsPanel() {
+  if (!notificationPanel) return;
+  notificationPanel.classList.remove("hidden");
+  if (notificationBell) notificationBell.setAttribute("aria-expanded", "true");
+  updateNotificationPermissionControl();
+  refreshNotifications();
+}
+
+function closeNotificationsPanel() {
+  if (!notificationPanel) return;
+  notificationPanel.classList.add("hidden");
+  if (notificationBell) notificationBell.setAttribute("aria-expanded", "false");
+}
+
+function startNotificationPolling() {
+  if (notificationPollTimer) return;
+  if (typeof setInterval !== "function") return;
+  notificationPollTimer = setInterval(() => {
+    if (sessionId) refreshNotifications();
+  }, 30000);
+}
+
+function stopNotificationPolling() {
+  if (!notificationPollTimer) return;
+  clearInterval(notificationPollTimer);
+  notificationPollTimer = null;
+}
+
+if (notificationBell) {
+  notificationBell.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (notificationPanel && notificationPanel.classList.contains("hidden")) openNotificationsPanel();
+    else closeNotificationsPanel();
+  });
+}
+if (closeNotifications) closeNotifications.addEventListener("click", closeNotificationsPanel);
+if (notificationsReadAll) {
+  notificationsReadAll.addEventListener("click", () => markNotificationsRead());
+}
+if (notificationsEnable) {
+  notificationsEnable.addEventListener("click", enableBrowserNotifications);
+}
+document.addEventListener("click", (event) => {
+  if (!notificationPanel || notificationPanel.classList.contains("hidden")) return;
+  if (typeof notificationPanel.contains !== "function") return;
+  if (notificationPanel.contains(event.target)) return;
+  if (notificationBell && typeof notificationBell.contains === "function"
+      && notificationBell.contains(event.target)) return;
+  closeNotificationsPanel();
+});
+
+setDefaultReminderDue();
 
 
 

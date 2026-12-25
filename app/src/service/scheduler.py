@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import asyncio
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
@@ -23,6 +24,10 @@ scheduler: AsyncIOScheduler | None = None
 
 # 已推送过的待办去重：key = "{todo_id}:{occurrence_date}"，防止每分钟扫描重复推送。
 _pushed_todo_keys: set[str] = set()
+
+# 供 /health/scheduler 观测最近一次主动提醒扫描；不暴露通知内容。
+_last_reminder_scan_at: datetime | None = None
+_last_reminder_scan_error: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -201,16 +206,141 @@ async def _push_due_todos_job():
 
 
 # ---------------------------------------------------------------------------
+# 用户自定义提醒：扫描到点提醒，写入应用内通知并按配置尝试外部推送
+# ---------------------------------------------------------------------------
+
+async def _push_due_reminders_job():
+    """Deliver due reminders exactly once per occurrence.
+
+    The notification is always persisted in the business database first, so the
+    user can still see it after reopening the app even when no external push
+    channel is configured. An external channel is attempted on a best-effort
+    basis afterward; its failure does not lose the durable in-app notification.
+    """
+    global _last_reminder_scan_at, _last_reminder_scan_error
+    now = datetime.now()
+    _last_reminder_scan_at = now
+    _last_reminder_scan_error = None
+    try:
+        from ..common.config.db_config import SessionLocal
+        from ..domain.entity.chat_entity import NotificationReceipt, ProactiveNotification, Reminder
+        from .push_service import push_configured, push_notification
+        from .reminder_service import reminder_service
+
+        with SessionLocal() as db:
+            reminders = db.execute(
+                select(Reminder).where(Reminder.status == "active")
+            ).scalars().all()
+            sent_keys = set(db.execute(select(NotificationReceipt.key)).scalars().all())
+
+        candidates: list[tuple[datetime, datetime, Reminder, str]] = []
+        for reminder in reminders:
+            for occurrence, fire_at in reminder_service.due_occurrences(
+                reminder, now, settings.reminder_catch_up_minutes
+            ):
+                key = f"reminder:{reminder.id}:{occurrence.isoformat()}"
+                if key not in sent_keys:
+                    candidates.append((fire_at, occurrence, reminder, key))
+        candidates.sort(key=lambda item: (item[0], item[2].id))
+
+        limit = max(1, settings.reminder_max_pushes_per_tick)
+        delivered = 0
+        for _, occurrence, reminder, key in candidates[:limit]:
+            try:
+                title = f"⏰ {reminder.title}"[:255]
+                body_lines = [f"提醒时间 {occurrence.strftime('%m月%d日 %H:%M')}"]
+                if occurrence < now - timedelta(minutes=1):
+                    body_lines.append("（补发）")
+                if reminder.advance_minutes:
+                    minutes_left = int((occurrence - now).total_seconds() // 60)
+                    if minutes_left > 0:
+                        body_lines.append(f"提前 {minutes_left} 分钟提醒")
+                if reminder.note:
+                    body_lines.append(reminder.note)
+                body = "\n".join(body_lines)
+
+                # Persist the in-app notification first: the durable inbox entry
+                # must survive even if the external push call hangs or fails.
+                with SessionLocal() as db:
+                    db_reminder = db.get(Reminder, reminder.id)
+                    if db_reminder is None or db_reminder.status != "active":
+                        continue
+                    if db.get(NotificationReceipt, key) is not None:
+                        continue
+                    existing = db.scalar(
+                        select(ProactiveNotification).where(ProactiveNotification.key == key)
+                    )
+                    if existing is None:
+                        db.add(ProactiveNotification(
+                            session_id=db_reminder.session_id,
+                            kind="reminder",
+                            key=key,
+                            title=title,
+                            body=body,
+                        ))
+                        db.commit()
+
+                # External push is best effort; failure does not discard the
+                # persisted in-app notification.
+                if push_configured():
+                    try:
+                        external_ok = await asyncio.to_thread(push_notification, title, body)
+                    except Exception:
+                        external_ok = False
+                    if not external_ok:
+                        logger.warning("reminder external push failed key=%s", key)
+
+                with SessionLocal() as db:
+                    db_reminder = db.get(Reminder, reminder.id)
+                    if db_reminder is None or db_reminder.status != "active":
+                        continue
+                    if db.get(NotificationReceipt, key) is not None:
+                        continue
+                    db.add(NotificationReceipt(key=key))
+                    db_reminder.last_fired_at = now
+                    if reminder_service.last_occurrence_reached(db_reminder, occurrence):
+                        db_reminder.status = "done"
+                    db.commit()
+                delivered += 1
+            except Exception as exc:
+                _last_reminder_scan_error = type(exc).__name__
+                logger.warning("reminder delivery failed key=%s error_type=%s", key, type(exc).__name__)
+        if delivered:
+            logger.info("scheduler delivered %d reminder notifications", delivered)
+    except Exception as exc:
+        _last_reminder_scan_error = type(exc).__name__
+        logger.warning("reminder scan failed: %s", exc)
+
+
+# ---------------------------------------------------------------------------
 # 启动 / 停止
 # ---------------------------------------------------------------------------
 
 def start_scheduler():
-    global scheduler
+    global scheduler, _last_reminder_scan_at, _last_reminder_scan_error
     if scheduler is not None:
         logger.warning("scheduler already started")
         return
 
-    scheduler = AsyncIOScheduler()
+    scheduler_timezone = None
+    if settings.scheduler_timezone:
+        try:
+            scheduler_timezone = ZoneInfo(settings.scheduler_timezone)
+        except Exception as exc:
+            raise RuntimeError("SCHEDULER_TIMEZONE 不是有效的时区") from exc
+
+    scheduler_options = {
+        "job_defaults": {
+            "coalesce": True,
+            "max_instances": 1,
+            "misfire_grace_time": settings.scheduler_misfire_grace_seconds,
+        },
+    }
+    if scheduler_timezone is not None:
+        scheduler_options["timezone"] = scheduler_timezone
+    scheduler = AsyncIOScheduler(**scheduler_options)
+    _last_reminder_scan_at = None
+    _last_reminder_scan_error = None
 
     # 晨间简报
     morning_time = (settings.schedule_morning_briefing or "").strip()
@@ -252,8 +382,43 @@ def start_scheduler():
     )
     logger.info("scheduler: due todos push every 1 minute")
 
+    # 用户自定义提醒：按配置间隔扫描，支持停机后补发。
+    scheduler.add_job(
+        _push_due_reminders_job,
+        trigger="interval",
+        seconds=settings.reminder_poll_seconds,
+        id="push_due_reminders",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info("scheduler: reminders scanned every %s seconds", settings.reminder_poll_seconds)
+
     scheduler.start()
     logger.info("APScheduler started")
+
+
+def scheduler_status() -> dict:
+    """Safe, content-free scheduler state for always-on diagnostics."""
+    current = scheduler
+    jobs = []
+    if current is not None:
+        for job in current.get_jobs():
+            next_run = getattr(job, "next_run_time", None)
+            jobs.append({
+                "id": job.id,
+                "next_run_at": next_run.isoformat() if next_run else None,
+            })
+    return {
+        "enabled": bool(settings.scheduler_enabled),
+        "running": bool(current is not None and getattr(current, "running", False)),
+        "timezone": str(getattr(current, "timezone", None)) if current is not None else (
+            settings.scheduler_timezone or "local"
+        ),
+        "jobs": jobs,
+        "last_reminder_scan_at": _last_reminder_scan_at.isoformat() if _last_reminder_scan_at else None,
+        "last_reminder_scan_error": _last_reminder_scan_error,
+    }
 
 
 def stop_scheduler():

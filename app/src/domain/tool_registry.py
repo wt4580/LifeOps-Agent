@@ -118,6 +118,26 @@ class GoalArgs(Args):
     text: Text | None = None
 
 
+class ReminderArgs(Args):
+    title: ShortText | None = Field(default=None, description="简短提醒内容，如 吃药")
+    text: Text | None = Field(default=None, description="原始用户请求，用于补全标题")
+    due_at: Timestamp | None = Field(default=None, description="本地 ISO 时间，必须包含具体钟点")
+    repeat: Literal["once", "daily", "weekly"] | None = Field(default=None, description="默认 once")
+    repeat_until: Date | None = Field(default=None, description="重复结束日期 YYYY-MM-DD")
+    note: Text | None = Field(default=None, description="可选备注")
+    advance_minutes: Annotated[int, BeforeValidator(_not_bool), Field(ge=0, le=1440)] | None = Field(
+        default=None, description="提前多少分钟提醒，0-1440"
+    )
+
+
+class ReminderQueryArgs(Args):
+    limit: Annotated[int, BeforeValidator(_not_bool), Field(ge=1, le=50)] = 10
+
+
+class CancelReminderArgs(Args):
+    reminder_id: Annotated[int, BeforeValidator(_not_bool), Field(ge=1)]
+
+
 class RevisionArgs(Args):
     correction: Text | None = None
 
@@ -167,6 +187,9 @@ _SPECS = (
     ToolSpec("query_knowledge", "检索参考资料并引用来源", KnowledgeArgs, "read"),
     ToolSpec("query_weather", "查询城市天气", WeatherArgs, "read"),
     ToolSpec("query_calendar", "查询日历日程", CalendarArgs, "read"),
+    ToolSpec("create_reminder", "创建到点提醒；时间必须具体，到点写入应用内通知并按配置尝试外部推送", ReminderArgs, "write"),
+    ToolSpec("query_reminders", "查询当前用户尚未结束的主动提醒", ReminderQueryArgs, "read"),
+    ToolSpec("cancel_reminder", "取消一个主动提醒", CancelReminderArgs, "write"),
     ToolSpec("propose_todo", "生成待办草案，用户确认后才写入", TodoArgs, "proposal", "required"),
     ToolSpec("ask_user_confirm_proposal", "生成待办草案并等待确认", TodoArgs, "proposal", "required"),
     ToolSpec("revise_proposal", "按修改要求重新生成服务端已有待办草案", RevisionArgs, "proposal", "required", False),

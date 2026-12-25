@@ -8,7 +8,7 @@
 
 **FastAPI · LangGraph · SQLite · Qwen · Docker**
 
-[快速开始](#快速开始) · [系统架构](#系统架构) · [测试与评估](#测试与评估) · [部署与持续集成](#部署与持续集成) · [Harness 源码](app/src/common/harness/)
+[快速开始](#快速开始) · [系统架构](#系统架构) · [测试与评估](#测试与评估) · [部署与持续集成](#部署与持续集成) · [主动提醒与常驻运行](#主动提醒与常驻运行) · [Harness 源码](app/src/common/harness/)
 
 </div>
 
@@ -31,6 +31,8 @@ LifeOps-Agent 将待办、记账、日历和知识库整合到统一的对话入
 | **可靠执行** | 请求回执与业务操作双层幂等，支持中断补充、部分写入提示、跨进程结果恢复与队列过载拒绝 |
 | **运行控制** | 独立 Harness 管理时间、调用次数和 token 预算，拦截工具请求并记录审计 |
 | **工具契约** | 统一注册参数 schema、副作用与确认要求，模型工具目录与执行校验同源，参数拒绝后停止后续计划 |
+| **主动提醒** | 自然语言/侧边栏/API 创建单次、每日、每周提醒；持久化应用内通知，停机窗口内补发，可选 Server酱/Pushover |
+| **常驻运行** | APScheduler 随服务启动；Docker Compose、systemd 和 Windows 计划任务均可后台常驻，并提供 `/health/scheduler` 观测 |
 | **交互与工具** | SSE 流式交互、请求取消、待办、收支、日历、天气与可选本地语音 |
 
 ## 系统架构
@@ -135,7 +137,7 @@ docker compose up -d --build
 
 访问 **http://127.0.0.1:5001**，使用 `demo` / `lifeops-demo-2026` 登录。
 
-> 演示使用规则模拟模型、BM25 和仓库内虚构资料，无需 API Key 或模型下载；HTTP/SSE、图执行、身份校验和数据库操作均实际运行。语音与后台学习默认关闭，天气使用虚构数据。
+> 演示使用规则模拟模型、BM25 和仓库内虚构资料，无需 API Key 或模型下载；HTTP/SSE、图执行、身份校验和数据库操作均实际运行。语音、后台学习与定时调度默认关闭，天气使用虚构数据。
 
 | 体验步骤 | 输入示例 | 观察结果 |
 | --- | --- | --- |
@@ -210,12 +212,14 @@ python -m scripts.verify_container --image lifeops-agent:test --output artifacts
 
 | 验证层级 | 最近结果 | 范围与证据 |
 | --- | --- | --- |
-| 后端单元与回归 | **707 通过、1 跳过** | 本地完整 pytest；覆盖权限、幂等、取消恢复、工具契约、RAG 与生命周期 |
-| 前端脚本 | **48/48** | Node 测试覆盖请求重试、身份切换、输入法及错误状态 |
+| 后端单元与回归 | **717 通过、2 跳过** | Windows 本机完整 pytest；覆盖权限、幂等、取消恢复、工具契约、RAG、生命周期与主动提醒；2 项为 faiss/符号链接环境跳过 |
+| 前端脚本 | **50/50** | Node 测试覆盖请求重试、身份切换、输入法、错误状态及提醒/通知交互 |
 | 离线流程契约 | **100/100** | 真实图、HTTP/SSE 和隔离 SQLite，使用模拟模型，不衡量模型质量 |
 | 真实模型流程 | **80/80** | [qwen3.8-27b 完整报告](app/eval/reports/real-27b-grounded-full.json)，单次公开合成开发集 |
 | 浏览器自动化 | **14/14** | [Chromium 报告](tests/browser/results/chromium-acceptance.json)，隔离离线服务，含断线重试、停止续问、迟到响应、身份切换及窄屏 |
 | TCP 并发与过载 | **32/32、恢复 4/4** | 8 并发离线演练；完整命令及版本见[历史验证记录](app/eval/reports/README.md) |
+
+本次改造在 Windows 本机复跑了后端全量 pytest、Node 前端脚本、完整离线 `scripts.verify` 七阶段，以及 headless Edge 的 14 项浏览器契约；真实模型与 Linux Chromium 浏览器报告保留仓库已有验收记录。
 
 真实模型回归与同配置基线逐例比较：三个改善、零回退，见[比较报告](app/eval/reports/real-27b-grounded-comparison.json)。浏览器检查使用合成输入法事件，不覆盖原生 Windows 输入法、其他浏览器或真实读屏器。各层结果分开记录，不混合为生产准确率、吞吐承诺或 SLO。
 
@@ -257,7 +261,8 @@ python -m app.eval.run_e2e --mode real --allow-paid-calls --turn-max-llm-calls 8
 | 组件 | 配置入口 | 说明 |
 | --- | --- | --- |
 | Docker | [Dockerfile](Dockerfile) | 多阶段构建，区分运行、测试与可选 ML 目标，非 root 用户运行 |
-| Compose | [compose.yaml](compose.yaml) | 独立数据卷、只读根文件系统、本地回环端口与健康检查 |
+| Compose | [compose.yaml](compose.yaml) | 演示模式：独立数据卷、只读根文件系统、本地回环端口与健康检查 |
+| 常驻 Compose | [compose.always-on.yaml](compose.always-on.yaml) | 真实模型模式、数据卷持久化、`restart: always`；使用说明见 [ALWAYS_ON.md](ALWAYS_ON.md) |
 | Kubernetes | [kind 配置](deploy/kind/demo.yaml) | 单副本 Deployment、Service、PVC 与探针 |
 | Jenkins | [Jenkinsfile](Jenkinsfile) | 构建、检查、测试、报告归档、冒烟与可选 kind 部署 |
 | GitHub Actions | [ci.yml](.github/workflows/ci.yml) | 容器验证与报告归档 |
@@ -290,6 +295,21 @@ curl -H "Authorization: Bearer $OPS_METRICS_TOKEN" http://127.0.0.1:5001/metrics
 | `lifeops_request_recovery_total` | 结果暂存恢复、checkpoint 恢复、拒绝重放以及暂存或清理故障 |
 
 指标是单进程内存聚合，重启会归零，需由外部采集器持久化；HTTP 200 不代表 SSE 中的 Agent 任务成功，应同时观察任务和 turn 指标。标签不包含用户名、会话 ID、问题、工具参数或任意 URL，持久化审计仍写入 `HARNESS_TRACE_DIR`。
+
+## 主动提醒与常驻运行
+
+主动提醒与原有晨间简报、晚间复盘、待办到点推送并列，作为独立的用户自定义提醒通道：
+
+- **创建**：在侧边栏“主动提醒”中填写内容、时间、单次/每天/每周；或在对话中直接说“每天 8 点提醒我吃药”（也支持“提前 N 分钟”）；或调用 `POST /api/reminders`。
+- **到点**：服务端写入 `proactive_notifications` 应用内通知，按 `reminder:<id>:<occurrence>` 去重；配置 Server酱/Pushover 后同时尝试外部推送。
+- **查看**：Web 顶部铃铛显示未读数，侧边栏可查看即将到来的提醒并取消；`GET /api/notifications` 返回最近通知。
+- **补发**：重启或休眠后，默认补发最近 360 分钟内到期的提醒，避免一觉醒来只剩一个过期的数据库记录。
+
+常驻运行不依赖浏览器打开：Web 服务和提醒调度器在同一个单进程内运行。可用 [Docker Compose](compose.always-on.yaml)、Linux systemd（[单元文件](deploy/systemd/lifeops.service)）或 Windows 计划任务（[守护脚本](deploy/windows/always-on.ps1)）部署。完整步骤、配置项和排查方法见 [常驻运行指南](ALWAYS_ON.md)。
+
+`GET /health/scheduler` 返回调度器运行状态、任务下次触发时间、最近一次提醒扫描时间与错误类型，不包含通知正文。当前实现仍是单进程、单副本 SQLite；不要启动多个调度实例。外部推送为尽力而为，应用内通知是持久化兜底。
+
+新增的提醒、停机补发、权限与迁移回归可用 `python -m pytest tests/test_reminders.py -q` 单独运行。
 
 ## 备份与恢复
 
@@ -328,7 +348,7 @@ app/
 │   └── util/               # 文档加载、OCR 与检索
 └── eval/                   # 流程契约、模型评估与公开报告
 examples/knowledge/         # 可复现的虚构语料
-scripts/                    # 部署冒烟工具
+scripts/                    # 部署冒烟、演练与账户初始化工具
 tests/                      # 单元与回归测试
 deploy/kind/                # Kubernetes 配置
 ```
