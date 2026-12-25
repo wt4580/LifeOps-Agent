@@ -15,6 +15,21 @@ from ..common.config.base_config import settings
 logger = logging.getLogger("LifeOps-Agent")
 
 
+def push_configured() -> bool:
+    """Whether an external push channel is configured.
+
+    The scheduler uses this to distinguish "no channel" (in-app delivery is
+    enough) from "configured but the request failed" (retry later).
+    """
+    return bool(
+        (settings.serverchan_key or "").strip()
+        or (
+            (settings.pushover_user_key or "").strip()
+            and (settings.pushover_api_token or "").strip()
+        )
+    )
+
+
 def push_notification(title: str, content: str, backend: str = "auto") -> bool:
     """推送一条通知到用户手机。
 

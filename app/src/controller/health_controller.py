@@ -26,6 +26,13 @@ def healthz():
     return success_response(data={"status": "ok", "mode": "demo" if settings.demo_mode else "live"})
 
 
+@router.get("/health/scheduler", include_in_schema=False)
+def scheduler_health():
+    """Expose always-on scheduler liveness without notification contents."""
+    from ..service.scheduler import scheduler_status
+    return success_response(data=scheduler_status())
+
+
 @router.get("/health/ready", include_in_schema=False)
 def ready():
     from ..service.session_queue import accepting_chat_jobs

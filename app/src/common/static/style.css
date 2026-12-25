@@ -943,6 +943,282 @@ body {
 }
 
 /* ========================================
+   Proactive notifications
+   ======================================== */
+.notification-bell {
+  position: relative;
+}
+
+.notification-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg-elevated);
+}
+
+.notification-badge.hidden {
+  display: none;
+}
+
+.notification-panel {
+  position: absolute;
+  top: calc(var(--header-height) - 4px);
+  right: var(--space-4);
+  z-index: 30;
+  width: min(370px, calc(100% - 24px));
+  max-height: min(460px, 70vh);
+  overflow-y: auto;
+  padding: var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.notification-panel.hidden {
+  display: none;
+}
+
+.notification-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.notification-panel-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.notification-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.btn-link {
+  padding: 4px 6px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn-link:hover {
+  background: var(--accent-subtle);
+}
+
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.notification-item {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-sans);
+  width: 100%;
+}
+
+.notification-item.unread {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-subtle);
+}
+
+.notification-item:focus-visible {
+  outline: 2px solid var(--primary-border);
+  outline-offset: 1px;
+}
+
+.notification-item h4 {
+  margin-bottom: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  word-break: break-word;
+}
+
+.notification-item p {
+  font-size: 12px;
+  color: var(--fg-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.notification-item time {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.notification-empty {
+  padding: var(--space-4) var(--space-2);
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ========================================
+   Reminder Section
+   ======================================== */
+.reminders-section {
+  padding: var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.section-hint {
+  margin: calc(-1 * var(--space-1)) 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.reminder-count {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reminder-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.reminder-form-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.reminder-form-row .reminder-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.reminder-input {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.reminder-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-subtle);
+}
+
+.reminder-input::placeholder {
+  color: var(--fg-muted);
+}
+
+.reminder-error {
+  min-height: 0;
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.reminder-error:empty {
+  display: none;
+}
+
+.reminders-list {
+  min-height: 42px;
+  padding: var(--space-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+}
+
+.reminder-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.reminder-row:hover {
+  background: var(--primary-subtle);
+}
+
+.reminder-content {
+  min-width: 0;
+}
+
+.reminder-title {
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.reminder-meta {
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.reminder-cancel {
+  flex-shrink: 0;
+  padding: 2px 5px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reminder-cancel:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.reminder-empty {
+  padding: var(--space-3) var(--space-2);
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ========================================
    RAG / Knowledge Base Section
    ======================================== */
 .rag-section {
@@ -1247,6 +1523,12 @@ body {
     margin: 0 var(--space-4) var(--space-2);
   }
 
+  .notification-panel {
+    top: 52px;
+    right: var(--space-2);
+    width: min(360px, calc(100% - 16px));
+  }
+
   /* Side panel as bottom sheet overlay */
   .side-panel {
     position: fixed;
@@ -1284,6 +1566,10 @@ body {
   }
 
   .todos-section {
+    padding: var(--space-4);
+  }
+
+  .reminders-section {
     padding: var(--space-4);
   }
 

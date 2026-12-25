@@ -28,6 +28,9 @@ Action = Literal[
     "create_account",
     "ask_user_confirm_balance",
     "query_database",
+    "create_reminder",
+    "query_reminders",
+    "cancel_reminder",
 ]
 
 
@@ -78,6 +81,28 @@ def route_decision(ctx: RouteContext) -> RouterDecision:
                     "target_date": "string|null, YYYY-MM-DD。如果用户提到某个日期/节日/相对时间，你计算后填入。",
                     "range_days": "int, default 7。如果没有明确日期，查未来多少天的安排。与target_date二选一。",
                 },
+            },
+            {
+                "name": "create_reminder",
+                "description": "创建到点主动提醒（写操作）。用户明确说“到点提醒我/叫我”时使用，提醒时间必须具体到钟点。",
+                "args": {
+                    "title": "string. 简短提醒内容，如'吃药'",
+                    "due_at": "string. ISO 时间，如'2026-12-26T08:00:00'，必须包含钟点",
+                    "repeat": "string. 可选 once/daily/weekly，默认 once",
+                    "repeat_until": "string|null. YYYY-MM-DD，可选",
+                    "note": "string|null. 可选备注",
+                    "advance_minutes": "int. 可选，提前提醒分钟数 0-1440",
+                },
+            },
+            {
+                "name": "query_reminders",
+                "description": "查询当前用户尚未结束的主动提醒（只读）。",
+                "args": {"limit": "int, default 10"},
+            },
+            {
+                "name": "cancel_reminder",
+                "description": "取消一个主动提醒（写操作）。",
+                "args": {"reminder_id": "int. 提醒 ID"},
             },
             {
                 "name": "query_knowledge",
@@ -190,11 +215,16 @@ def route_decision(ctx: RouteContext) -> RouterDecision:
         "- 如果没有匹配的工具，选 normal_chat。\n"
         "- 知识库仅在用户问题与可用主题明确相关时才用。\n"
         "- 记账相关：用户说'花了xx' '付了xx' '收入xx' '用了xx钱' 等涉及金额的描述，优先用 record_expense。用户说'查账单''花了多少钱''分析支出' 用 query_expenses。用户说'我的账户''我的余额' 用 query_accounts。用户说'我的XX有XX元''我XX账户有XX钱' 用 create_account。如果 create_account 提示余额不一致，接下来用 ask_user_confirm_balance 让用户确认。\n"
-        "- query_database：当用户想查看数据统计、列表、表结构，或现有专用工具无法满足的灵活查询时使用。例如'知识库有哪些文件''这个月记了多少笔账''user_profiles表有哪些字段'。优先使用专用工具，专用工具不足时用此工具兜底。\n\n"
+        "- query_database：当用户想查看数据统计、列表、表结构，或现有专用工具无法满足的灵活查询时使用。例如'知识库有哪些文件''这个月记了多少笔账''user_profiles表有哪些字段'。优先使用专用工具，专用工具不足时用此工具兜底。\n"
+        "- 主动提醒：用户明确要求“到点提醒我/叫我”且给出了具体时间时用 create_reminder；"
+        "只是安排一件事待办时仍用 propose_todo。'我的提醒''查看提醒'用 query_reminders，"
+        "'取消提醒'用 cancel_reminder。\n\n"
         "## 输出格式\n"
         "输出 JSON：\n"
         "{\n"
-        '  "action": "normal_chat|query_todos|query_knowledge|propose_todo|ask_user_confirm_proposal|query_calendar|query_weather|record_expense|query_expenses|query_accounts|create_account|ask_user_confirm_balance|query_database",\n'
+        '  "action": "normal_chat|query_todos|query_knowledge|propose_todo|ask_user_confirm_proposal|'
+        "query_calendar|query_weather|record_expense|query_expenses|query_accounts|create_account|"
+        'ask_user_confirm_balance|query_database|create_reminder|query_reminders|cancel_reminder",\n'
         '  "args": { ... },\n'
         '  "assistant_message": "给用户的第一句回应（中文，可留空）",\n'
         '  "trace": {"intent": "简要意图", "why": "简短选择理由"}\n'

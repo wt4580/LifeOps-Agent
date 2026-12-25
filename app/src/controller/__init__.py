@@ -16,6 +16,7 @@ from .speech_controller import router as speech_router
 from .plan_controller import router as plan_router
 from .todo_controller import router as todo_router
 from .rag_controller import router as rag_router
+from .reminder_controller import router as reminder_router
 from .health_controller import router as health_router
 from .web_controller import router as web_router
 
@@ -27,6 +28,7 @@ __all__ = [
     "plan_router",
     "todo_router",
     "rag_router",
+    "reminder_router",
     "health_router",
     "web_router",
 ]

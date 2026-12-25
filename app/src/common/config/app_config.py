@@ -33,6 +33,7 @@ from ...controller import (
         plan_router,
         todo_router,
         rag_router,
+        reminder_router,
         health_router,
         web_router,
         speech_router,
@@ -53,6 +54,7 @@ def register_routers(app: FastAPI):
     app.include_router(plan_router)
     app.include_router(todo_router)
     app.include_router(rag_router)
+    app.include_router(reminder_router)
     app.include_router(health_router)
     app.include_router(web_router)
     app.include_router(auth_router)
@@ -134,7 +136,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if settings.demo_mode and settings.demo_seed:
                 from ...demo.seed import seed_demo
                 await asyncio.to_thread(seed_demo)
-            if settings.scheduler_enabled and not settings.demo_mode:
+            if settings.scheduler_enabled:
                 start_scheduler()
             start_chat_jobs()
             logger.info("LifeOps-Agent started successfully")
@@ -174,7 +176,10 @@ def create_app() -> FastAPI:
             supplied = request.query_params.get("session_id")
             if supplied is not None and supplied != username:
                 return JSONResponse({"detail": "不能访问其他会话"}, status_code=403)
-            scoped_paths = ("/api/chat", "/api/todos", "/api/accounts", "/api/transactions", "/api/plan")
+            scoped_paths = (
+                "/api/chat", "/api/todos", "/api/accounts", "/api/transactions", "/api/plan",
+                "/api/reminders", "/api/notifications",
+            )
             scoped = path.startswith(scoped_paths)
             body_session = None
             if request.headers.get("content-type", "").startswith("application/json") or (

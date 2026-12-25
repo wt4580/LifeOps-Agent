@@ -239,6 +239,50 @@ class NotificationReceipt(Base):
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class Reminder(Base):
+    """User-defined proactive reminder.
+
+    ``due_at``, ``repeat_until`` and ``last_fired_at`` use local naive time,
+    matching todo due dates and scheduler wall-clock comparisons. ``created_at``
+    and ``updated_at`` follow the repository convention of UTC timestamps.
+    """
+
+    __tablename__ = "reminders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    repeat_rule: Mapped[str] = mapped_column(String(16), default="once")
+    repeat_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    advance_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    source: Mapped[str] = mapped_column(String(32), default="chat")
+    last_fired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ProactiveNotification(Base):
+    """Durable in-app notification produced by the scheduler or agent.
+
+    ``key`` is the idempotency key for scheduler-generated notifications; it is
+    unique so a retry after a crash cannot create a second inbox entry.
+    """
+
+    __tablename__ = "proactive_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="reminder")
+    key: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class AuthUser(Base):
     __tablename__ = "auth_users"
     username: Mapped[str] = mapped_column(String(64), primary_key=True)

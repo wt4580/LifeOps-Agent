@@ -1,0 +1,27 @@
+[Unit]
+Description=LifeOps-Agent always-on personal agent
+Documentation=https://github.com/yztyQwQ/LifeOps-Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lifeops
+Group=lifeops
+WorkingDirectory=/opt/lifeops
+EnvironmentFile=-/opt/lifeops/app/src/common/env/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+ExecStart=/opt/lifeops/.venv/bin/python -m app.src
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGINT
+
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

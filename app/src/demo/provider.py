@@ -44,6 +44,41 @@ def _item(text: str, now: datetime) -> dict:
     return {"title": title or "演示待办", "due_at": due}
 
 
+def _reminder(text: str, now: datetime) -> dict | None:
+    """Rule-based reminder parsing for the offline demo (requires an explicit clock time)."""
+    match = re.search(r"([0-2]?\d)(?:[:：](\d{2})|[点时](?:(\d{1,2})分?)?)", text)
+    if not match:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2) or match.group(3) or 0)
+    if hour > 23 or minute > 59:
+        return None
+    if any(word in text for word in ("下午", "晚上")) and hour < 12:
+        hour += 12
+    now_naive = now.astimezone().replace(tzinfo=None) if now.tzinfo else now
+    day = _date(text, now_naive) or now_naive.date().isoformat()
+    repeat = "daily" if any(w in text for w in ("每天", "每日", "天天")) else (
+        "weekly" if "每周" in text else "once"
+    )
+    candidate = datetime.fromisoformat(f"{day}T{hour:02d}:{minute:02d}:00")
+    if candidate <= now_naive:
+        candidate += timedelta(days=7 if repeat == "weekly" else 1)
+    item = _item(text, now_naive)
+    title = item["title"]
+    advance_match = re.search(r"提前\s*(\d{1,4})\s*分钟", text)
+    advance_minutes = min(1440, int(advance_match.group(1))) if advance_match else 0
+    for word in ("每天", "每日", "天天", "每周", "提醒我", "提醒", "叫我",
+                 "早上", "上午", "下午", "晚上", "今晚", "明早"):
+        title = title.replace(word, "")
+    title = re.sub(r"提前\s*\d{1,4}\s*分钟", "", title).strip(" ：:，,。") or "生活提醒"
+    return {
+        "title": title,
+        "due_at": candidate.isoformat(),
+        "repeat": repeat,
+        "advance_minutes": advance_minutes,
+    }
+
+
 def decision(text: str, now: datetime) -> dict:
     action, args = "normal_chat", {}
     if "演示安全测试" in text:
@@ -77,6 +112,25 @@ def decision(text: str, now: datetime) -> dict:
         )
     elif "查询账户" in text or "账户余额" in text:
         action = "query_accounts"
+    elif "取消提醒" in text:
+        found = re.search(r"(\d+)", text)
+        if found:
+            action, args = "cancel_reminder", {"reminder_id": int(found.group(1))}
+        else:
+            action = "query_reminders"
+    elif any(word in text for word in ("查询提醒", "查看提醒", "我的提醒", "有哪些提醒")):
+        action = "query_reminders"
+    elif "提醒" in text:
+        reminder = _reminder(text, now)
+        if reminder is None:
+            return {
+                "action": "clarify",
+                "args": {},
+                "mode": "quick",
+                "needs_plan": False,
+                "assistant_message": "请告诉我具体的提醒时间，例如“每天早上8点提醒我吃药”。",
+            }
+        action, args = "create_reminder", reminder
     elif any(word in text for word in ("报销", "会议准备", "学习节奏", "知识库")):
         action, args = "query_knowledge", {"question": text}
     elif "天气" in text:
