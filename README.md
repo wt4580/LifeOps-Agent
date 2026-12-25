@@ -212,12 +212,14 @@ python -m scripts.verify_container --image lifeops-agent:test --output artifacts
 
 | 验证层级 | 最近结果 | 范围与证据 |
 | --- | --- | --- |
-| 后端单元与回归 | **707 通过、1 跳过** | 本地完整 pytest；覆盖权限、幂等、取消恢复、工具契约、RAG 与生命周期 |
-| 前端脚本 | **48/48** | Node 测试覆盖请求重试、身份切换、输入法及错误状态 |
+| 后端单元与回归 | **717 通过、2 跳过** | Windows 本机完整 pytest；覆盖权限、幂等、取消恢复、工具契约、RAG、生命周期与主动提醒；2 项为 faiss/符号链接环境跳过 |
+| 前端脚本 | **50/50** | Node 测试覆盖请求重试、身份切换、输入法、错误状态及提醒/通知交互 |
 | 离线流程契约 | **100/100** | 真实图、HTTP/SSE 和隔离 SQLite，使用模拟模型，不衡量模型质量 |
 | 真实模型流程 | **80/80** | [qwen3.8-27b 完整报告](app/eval/reports/real-27b-grounded-full.json)，单次公开合成开发集 |
 | 浏览器自动化 | **14/14** | [Chromium 报告](tests/browser/results/chromium-acceptance.json)，隔离离线服务，含断线重试、停止续问、迟到响应、身份切换及窄屏 |
 | TCP 并发与过载 | **32/32、恢复 4/4** | 8 并发离线演练；完整命令及版本见[历史验证记录](app/eval/reports/README.md) |
+
+本次改造在 Windows 本机复跑了后端全量 pytest、Node 前端脚本、完整离线 `scripts.verify` 七阶段，以及 headless Edge 的 14 项浏览器契约；真实模型与 Linux Chromium 浏览器报告保留仓库已有验收记录。
 
 真实模型回归与同配置基线逐例比较：三个改善、零回退，见[比较报告](app/eval/reports/real-27b-grounded-comparison.json)。浏览器检查使用合成输入法事件，不覆盖原生 Windows 输入法、其他浏览器或真实读屏器。各层结果分开记录，不混合为生产准确率、吞吐承诺或 SLO。
 
