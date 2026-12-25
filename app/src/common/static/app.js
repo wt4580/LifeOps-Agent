@@ -1450,7 +1450,8 @@ function renderReminders(reminders) {
     }
     if (reminder.advance_minutes) parts.push(`提前${reminder.advance_minutes}分钟`);
     meta.textContent = parts.join(" · ");
-    content.append(title, meta);
+    content.appendChild(title);
+    content.appendChild(meta);
 
     const cancel = document.createElement("button");
     cancel.type = "button";
@@ -1458,7 +1459,8 @@ function renderReminders(reminders) {
     cancel.textContent = "取消";
     cancel.setAttribute("aria-label", `取消提醒：${reminder.title || ""}`);
     cancel.addEventListener("click", () => cancelReminder(reminder.id, cancel));
-    row.append(content, cancel);
+    row.appendChild(content);
+    row.appendChild(cancel);
     remindersOutput.appendChild(row);
   });
 }
@@ -1592,7 +1594,9 @@ function renderNotifications(notifications) {
     body.textContent = item.body || "";
     const time = document.createElement("time");
     time.textContent = formatNotificationTime(item.created_at);
-    entry.append(title, body, time);
+    entry.appendChild(title);
+    entry.appendChild(body);
+    entry.appendChild(time);
     const markRead = () => markNotificationsRead([item.id]);
     entry.addEventListener("click", markRead);
     entry.addEventListener("keydown", (event) => {
@@ -1723,6 +1727,7 @@ function closeNotificationsPanel() {
 
 function startNotificationPolling() {
   if (notificationPollTimer) return;
+  if (typeof setInterval !== "function") return;
   notificationPollTimer = setInterval(() => {
     if (sessionId) refreshNotifications();
   }, 30000);
@@ -1750,12 +1755,11 @@ if (notificationsEnable) {
 }
 document.addEventListener("click", (event) => {
   if (!notificationPanel || notificationPanel.classList.contains("hidden")) return;
+  if (typeof notificationPanel.contains !== "function") return;
   if (notificationPanel.contains(event.target)) return;
-  if (notificationBell && notificationBell.contains(event.target)) return;
+  if (notificationBell && typeof notificationBell.contains === "function"
+      && notificationBell.contains(event.target)) return;
   closeNotificationsPanel();
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeNotificationsPanel();
 });
 
 setDefaultReminderDue();
